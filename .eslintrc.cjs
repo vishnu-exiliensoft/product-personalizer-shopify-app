@@ -75,6 +75,12 @@ module.exports = {
         "plugin:import/typescript",
       ],
     },
+    {
+      files: ["tests/**/*.{ts,tsx}"],
+      rules: {
+        "import/no-unresolved": ["error", { ignore: ["^vitest$"] }],
+      },
+    },
 
     // Node
     {

@@ -1,34 +1,357 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
 generator client {
   provider = "prisma-client-js"
 }
 
-// Note that some adapters may set a maximum length for the String type by default, please ensure your strings are long
-// enough when changing adapters.
-// See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
 datasource db {
-  provider = "sqlite"
-  url      = "file:dev.sqlite"
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ShopInstallationStatus {
+  INSTALLED
+  UNINSTALLED
+}
+
+enum ProductViewType {
+  FRONT
+  BACK
+  LEFT_SLEEVE
+  RIGHT_SLEEVE
+  CUSTOM
+}
+
+enum DesignStatus {
+  DRAFT
+  SAVED
+  ORDERED
+  ABANDONED
+  EXPIRED
+}
+
+enum RenderingStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum DesignAssetType {
+  ORIGINAL_UPLOAD
+  THUMBNAIL
+  PREVIEW
+  PRINT_READY
+  EDITABLE_JSON
+}
+
+enum ScanStatus {
+  PENDING
+  CLEAN
+  REJECTED
+  FAILED
+}
+
+enum OutputType {
+  PREVIEW
+  PRINT_READY
+  THUMBNAIL
+  PRODUCTION_PDF
+  EDITABLE_JSON
+}
+
+enum CustomizedOrderStatus {
+  OPEN
+  IN_PRODUCTION
+  FULFILLED
+  CANCELLED
+}
+
+enum ProductionStatus {
+  WAITING
+  READY
+  DOWNLOADED
+  FAILED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum WebhookEventStatus {
+  PENDING
+  PROCESSED
+  FAILED
+  IGNORED
+}
+
+enum UsageRecordType {
+  DESIGN_SAVED
+  STORAGE_BYTES
+  RENDER
+  ENABLED_PRODUCT
 }
 
 model Session {
-  id            String    @id
-  shop          String
-  state         String
-  isOnline      Boolean   @default(false)
-  scope         String?
-  expires       DateTime?
-  accessToken   String
-  userId        BigInt?
-  firstName     String?
-  lastName      String?
-  email         String?
-  accountOwner  Boolean   @default(false)
-  locale        String?
-  collaborator  Boolean?  @default(false)
-  emailVerified Boolean?  @default(false)
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
   refreshToken        String?
   refreshTokenExpires DateTime?
+
+  @@index([shop])
+}
+
+model Shop {
+  id                 String                 @id @default(uuid())
+  shopDomain         String                 @unique
+  installationStatus ShopInstallationStatus @default(INSTALLED)
+  plan               String                 @default("development")
+  settings           Json                   @default("{}")
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  uninstalledAt      DateTime?
+
+  productConfigurations ProductConfiguration[]
+  designs               Design[]
+  customizedOrders      CustomizedOrder[]
+  webhookEvents         WebhookEvent[]
+  usageRecords          UsageRecord[]
+
+  @@index([installationStatus])
+}
+
+model ProductConfiguration {
+  id                    String    @id @default(uuid())
+  shopId                String
+  shopifyProductGid     String
+  enabled               Boolean   @default(false)
+  requiredCustomization Boolean   @default(false)
+  pricingConfiguration  Json      @default("{}")
+  uploadRules           Json      @default("{}")
+  featureFlags          Json      @default("{}")
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  deletedAt             DateTime?
+
+  shop    Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  views   ProductView[]
+  designs Design[]
+
+  @@unique([shopId, shopifyProductGid])
+  @@index([shopId, enabled])
+}
+
+model ProductView {
+  id                     String          @id @default(uuid())
+  productConfigurationId String
+  name                   String
+  type                   ProductViewType @default(FRONT)
+  mockupUrl              String?
+  overlayUrl             String?
+  maskUrl                String?
+  displacementMapUrl     String?
+  width                  Int?
+  height                 Int?
+  printWidth             Decimal?        @db.Decimal(10, 3)
+  printHeight            Decimal?        @db.Decimal(10, 3)
+  printUnit              String          @default("in")
+  outputWidth            Int?
+  outputHeight           Int?
+  sortOrder              Int             @default(0)
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+
+  productConfiguration ProductConfiguration @relation(fields: [productConfigurationId], references: [id], onDelete: Cascade)
+  printArea            PrintArea?
+  designOutputs        DesignOutput[]
+
+  @@index([productConfigurationId, sortOrder])
+}
+
+model PrintArea {
+  id                String   @id @default(uuid())
+  productViewId     String   @unique
+  x                 Decimal  @db.Decimal(8, 6)
+  y                 Decimal  @db.Decimal(8, 6)
+  width             Decimal  @db.Decimal(8, 6)
+  height            Decimal  @db.Decimal(8, 6)
+  rotation          Decimal  @default(0) @db.Decimal(8, 3)
+  polygon           Json?
+  safeArea          Json?
+  bleedArea         Json?
+  perspectivePoints Json?
+  outputWidth       Int?
+  outputHeight      Int?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  productView ProductView @relation(fields: [productViewId], references: [id], onDelete: Cascade)
+}
+
+model Design {
+  id                     String       @id @default(uuid())
+  publicDesignId         String       @unique @default(cuid())
+  shopId                 String
+  productConfigurationId String?
+  shopifyProductGid      String
+  shopifyVariantGid      String?
+  guestTokenHash         String?
+  customerReference      String?
+  status                 DesignStatus @default(DRAFT)
+  currentVersion         Int          @default(0)
+  previewUrl             String?
+  thumbnailUrl           String?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+  expiresAt              DateTime?
+  orderedAt              DateTime?
+
+  shop                 Shop                  @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  productConfiguration ProductConfiguration? @relation(fields: [productConfigurationId], references: [id], onDelete: SetNull)
+  versions             DesignVersion[]
+  assets               DesignAsset[]
+  orderLines           CustomizedOrderLine[]
+
+  @@index([shopId, status])
+  @@index([shopId, shopifyProductGid])
+  @@index([guestTokenHash])
+}
+
+model DesignVersion {
+  id              String          @id @default(uuid())
+  designId        String
+  version         Int
+  schemaVersion   Int             @default(1)
+  designJson      Json
+  renderingStatus RenderingStatus @default(PENDING)
+  warnings        Json            @default("[]")
+  createdAt       DateTime        @default(now())
+
+  design     Design                @relation(fields: [designId], references: [id], onDelete: Cascade)
+  assets     DesignAsset[]
+  outputs    DesignOutput[]
+  orderLines CustomizedOrderLine[]
+
+  @@unique([designId, version])
+}
+
+model DesignAsset {
+  id               String          @id @default(uuid())
+  designId         String
+  designVersionId  String?
+  type             DesignAssetType
+  storageKey       String
+  originalFilename String?
+  mimeType         String
+  size             BigInt
+  width            Int?
+  height           Int?
+  checksum         String?
+  scanStatus       ScanStatus      @default(PENDING)
+  createdAt        DateTime        @default(now())
+
+  design        Design         @relation(fields: [designId], references: [id], onDelete: Cascade)
+  designVersion DesignVersion? @relation(fields: [designVersionId], references: [id], onDelete: SetNull)
+
+  @@index([designId, type])
+  @@index([storageKey])
+}
+
+model DesignOutput {
+  id              String          @id @default(uuid())
+  designVersionId String
+  viewId          String?
+  outputType      OutputType
+  storageKey      String
+  width           Int?
+  height          Int?
+  renderVersion   String
+  status          RenderingStatus @default(PENDING)
+  errorMessage    String?
+  createdAt       DateTime        @default(now())
+
+  designVersion DesignVersion @relation(fields: [designVersionId], references: [id], onDelete: Cascade)
+  view          ProductView?  @relation(fields: [viewId], references: [id], onDelete: SetNull)
+
+  @@index([designVersionId, outputType])
+}
+
+model CustomizedOrder {
+  id              String                @id @default(uuid())
+  shopId          String
+  shopifyOrderGid String
+  orderName       String?
+  status          CustomizedOrderStatus @default(OPEN)
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  shop  Shop                  @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  lines CustomizedOrderLine[]
+
+  @@unique([shopId, shopifyOrderGid])
+  @@index([shopId, status])
+}
+
+model CustomizedOrderLine {
+  id                 String           @id @default(uuid())
+  customizedOrderId  String
+  shopifyLineItemGid String
+  designId           String?
+  designVersionId    String?
+  quantity           Int              @default(1)
+  productionStatus   ProductionStatus @default(WAITING)
+  approvalStatus     ApprovalStatus   @default(PENDING)
+  merchantNotes      String?
+
+  customizedOrder CustomizedOrder @relation(fields: [customizedOrderId], references: [id], onDelete: Cascade)
+  design          Design?         @relation(fields: [designId], references: [id], onDelete: SetNull)
+  designVersion   DesignVersion?  @relation(fields: [designVersionId], references: [id], onDelete: SetNull)
+
+  @@index([customizedOrderId])
+  @@index([designId])
+}
+
+model WebhookEvent {
+  id          String             @id @default(uuid())
+  shopId      String?
+  shopDomain  String
+  topic       String
+  webhookId   String?
+  payloadHash String
+  status      WebhookEventStatus @default(PENDING)
+  attempts    Int                @default(0)
+  processedAt DateTime?
+  createdAt   DateTime           @default(now())
+
+  shop Shop? @relation(fields: [shopId], references: [id], onDelete: SetNull)
+
+  @@unique([shopDomain, topic, payloadHash])
+  @@index([shopId, topic])
+  @@index([status])
+}
+
+model UsageRecord {
+  id            String          @id @default(uuid())
+  shopId        String
+  type          UsageRecordType
+  quantity      BigInt
+  billingPeriod String?
+  createdAt     DateTime        @default(now())
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, type, createdAt])
 }
